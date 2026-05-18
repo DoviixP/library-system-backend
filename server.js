@@ -7,8 +7,16 @@ const jwt = require('jsonwebtoken');
 
 const app = express();
 app.use(express.json());
-app.use(cors());
+// Allow your specific Netlify frontend domain
+app.use(cors({
+  origin: 'https://libaryhub.netlify.app',
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+  credentials: true
+}));
 
+// Handle preflight OPTIONS requests explicitly
+app.options('*', cors());
 const JWT_SECRET = process.env.JWT_SECRET || 'fallback_library_key';
 
 const dbConfig = {
@@ -97,6 +105,12 @@ const authenticateToken = (req, res, next) => {
 app.post('/api/auth/register', async (req, res) => {
   try {
     const { username, password, role } = req.body;
+    
+    // Quick validation to prevent empty queries
+    if (!username || !password) {
+      return res.status(400).json({ error: 'Username and password are required' });
+    }
+
     const hashedPassword = await bcrypt.hash(password, 10);
     await pool.query(
       'INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)',
@@ -104,6 +118,7 @@ app.post('/api/auth/register', async (req, res) => {
     );
     res.json({ message: 'Registration complete' });
   } catch (err) {
+    console.error("Registration error details:", err); // This prints to your Render logs
     res.status(500).json({ error: err.message });
   }
 });
