@@ -6,8 +6,9 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 
 const app = express();
-app.use(express.json());
-// Allow your specific Netlify frontend domain
+
+// 1. 🛡️ ABSOLUTE TOP PRIORITY: CORS Configuration
+// This must execute before any body parsers or routers
 app.use(cors({
   origin: 'https://libaryhub.netlify.app',
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
@@ -15,8 +16,17 @@ app.use(cors({
   credentials: true
 }));
 
-// Handle preflight OPTIONS requests explicitly
-app.options('*', cors());
+// Explicitly handle preflight OPTIONS requests globally
+app.use((req, res, next) => {
+  if (req.method === 'OPTIONS') {
+    return res.sendStatus(204);
+  }
+  next();
+});
+
+// 2. Body Parsing Middleware
+app.use(express.json());
+
 const JWT_SECRET = process.env.JWT_SECRET || 'fallback_library_key';
 
 const dbConfig = {
@@ -25,17 +35,20 @@ const dbConfig = {
   password: process.env.DATABASE_PASSWORD,
   database: 'defaultdb',
   port: 26113,
-  ssl: { rejectUnauthorized: false }
+  ssl: { rejectUnauthorized: false },
+  waitForConnections: true,
+  connectionLimit: 10,
+  queueLimit: 0
 };
 
-let pool;
+// Initialize pool globally
+const pool = mysql.createPool(dbConfig);
 
 // 🚀 AUTOMATED DB STRUCTURE GENERATION
 async function initializeDatabase() {
   try {
-    pool = mysql.createPool(dbConfig);
     console.log('Validating Aiven database structure...');
-
+    
     await pool.query(`
       CREATE TABLE IF NOT EXISTS users (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -83,9 +96,11 @@ async function initializeDatabase() {
 
     console.log('✅ Aiven MySQL database tables verified and live.');
   } catch (err) {
-    console.error('❌ Table initialization failed:', err.message);
+    console.error('❌ Table initialization failed critical error:', err.message);
   }
 }
+
+// Invoke table check
 initializeDatabase();
 
 // --- MIDDLEWARE FOR AUTHORIZATION ---
@@ -105,10 +120,8 @@ const authenticateToken = (req, res, next) => {
 app.post('/api/auth/register', async (req, res) => {
   try {
     const { username, password, role } = req.body;
-    
-    // Quick validation to prevent empty queries
     if (!username || !password) {
-      return res.status(400).json({ error: 'Username and password are required' });
+      return res.status(400).json({ error: 'Username and password fields are required' });
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
@@ -116,27 +129,36 @@ app.post('/api/auth/register', async (req, res) => {
       'INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)',
       [username, hashedPassword, role || 'customer']
     );
-    res.json({ message: 'Registration complete' });
+    return res.status(200).json({ message: 'Registration complete' });
   } catch (err) {
-    console.error("Registration error details:", err); // This prints to your Render logs
-    res.status(500).json({ error: err.message });
+    console.error('CRASH LOG REGISTER:', err.message);
+    return res.status(500).json({ error: err.message });
   }
 });
 
 app.post('/api/auth/login', async (req, res) => {
-  const { username, password } = req.body;
   try {
+    const { username, password } = req.body;
+    if (!username || !password) {
+      return res.status(400).json({ error: 'Username and password required' });
+    }
+
     const [rows] = await pool.query('SELECT * FROM users WHERE username = ?', [username]);
-    if (rows.length === 0) return res.status(400).json({ error: 'User execution matching missing' });
+    if (rows.length === 0) {
+      return res.status(400).json({ error: 'User registration matching profile missing' });
+    }
 
     const user = rows[0];
     const validPassword = await bcrypt.compare(password, user.password_hash);
-    if (!validPassword) return res.status(400).json({ error: 'Access credential parsing error' });
+    if (!validPassword) {
+      return res.status(400).json({ error: 'Access credential parsing error' });
+    }
 
     const token = jwt.sign({ id: user.id, role: user.role }, JWT_SECRET);
-    res.json({ token, role: user.role, language_pref: user.language_pref });
+    return res.status(200).json({ token, role: user.role, language_pref: user.language_pref });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('CRASH LOG LOGIN:', err.message);
+    return res.status(500).json({ error: err.message });
   }
 });
 
@@ -144,9 +166,9 @@ app.post('/api/user/language', authenticateToken, async (req, res) => {
   try {
     const { lang } = req.body;
     await pool.query('UPDATE users SET language_pref = ? WHERE id = ?', [lang, req.user.id]);
-    res.json({ message: 'Language state synchronized' });
+    return res.status(200).json({ message: 'Language state synchronized' });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return res.status(500).json({ error: err.message });
   }
 });
 
@@ -154,9 +176,9 @@ app.post('/api/user/language', authenticateToken, async (req, res) => {
 app.get('/api/books', async (req, res) => {
   try {
     const [rows] = await pool.query('SELECT * FROM books ORDER BY created_at DESC');
-    res.json(rows);
+    return res.status(200).json(rows);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return res.status(500).json({ error: err.message });
   }
 });
 
@@ -168,9 +190,9 @@ app.post('/api/books', authenticateToken, async (req, res) => {
       'INSERT INTO books (title, author, genre, image_url) VALUES (?, ?, ?, ?)',
       [title, author, genre, image_url]
     );
-    res.json({ message: 'Inventory registry updated' });
+    return res.status(200).json({ message: 'Inventory registry updated' });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return res.status(500).json({ error: err.message });
   }
 });
 
@@ -188,9 +210,9 @@ app.post('/api/notifications/send', authenticateToken, async (req, res) => {
     for (let c of customers) {
       await pool.query('INSERT INTO user_notifications (user_id, notification_id) VALUES (?, ?)', [c.id, notifId]);
     }
-    res.json({ message: 'Broadcast processing completed.' });
+    return res.status(200).json({ message: 'Broadcast processing completed.' });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return res.status(500).json({ error: err.message });
   }
 });
 
@@ -204,11 +226,14 @@ app.get('/api/customer/notifications', authenticateToken, async (req, res) => {
        WHERE un.user_id = ? ORDER BY n.created_at DESC`,
       [req.user.id]
     );
-    res.json(rows);
+    return res.status(200).json(rows);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return res.status(500).json({ error: err.message });
   }
 });
+
+// Fallback 404 handler for unknown endpoints
+app.use((req, res) => res.status(404).json({ error: 'Endpoint route context not found' }));
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => console.log(`🚀 API active on port ${PORT}`));
