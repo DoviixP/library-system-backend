@@ -53,16 +53,18 @@ async function initializeDatabase() {
   try {
     console.log('Validating Aiven database structure...');
     
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS users (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        username VARCHAR(100) UNIQUE NOT NULL,
-        password_hash VARCHAR(255) NOT NULL,
-        role ENUM('librarian', 'customer') NOT NULL,
-        language_pref VARCHAR(5) DEFAULT 'en',
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-      );
-    `);
+  // Change ENUM to VARCHAR(50) so it never errors out on strings!
+  await pool.query(`DROP TABLE IF EXISTS user_notifications, users;`);
+await pool.query(`
+  CREATE TABLE IF NOT EXISTS users (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    username VARCHAR(100) UNIQUE NOT NULL,
+    password_hash VARCHAR(255) NOT NULL,
+    role VARCHAR(50) NOT NULL DEFAULT 'customer',
+    language_pref VARCHAR(5) DEFAULT 'en',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  );
+`);
 
     await pool.query(`
       CREATE TABLE IF NOT EXISTS books (
