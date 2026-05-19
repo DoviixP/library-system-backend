@@ -7,8 +7,10 @@ const jwt = require('jsonwebtoken');
 
 const app = express();
 
-// 1. 🛡️ ABSOLUTE TOP PRIORITY: CORS Configuration
-// This must execute before any body parsers or routers
+// 1. Parse JSON bodies first!
+app.use(express.json());
+
+// 2. Apply global CORS configuration
 app.use(cors({
   origin: 'https://libaryhub.netlify.app',
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
@@ -16,13 +18,15 @@ app.use(cors({
   credentials: true
 }));
 
-// Explicitly handle preflight OPTIONS requests globally
+// 3. Explicitly intercept and handle preflight OPTIONS requests immediately
 app.use((req, res, next) => {
   if (req.method === 'OPTIONS') {
-    return res.sendStatus(204);
+    return res.sendStatus(204); // No content, just pass validation
   }
   next();
 });
+
+// ... the rest of your server.js code remains exactly the same
 
 // 2. Body Parsing Middleware
 app.use(express.json());
