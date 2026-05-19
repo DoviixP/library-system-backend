@@ -49,25 +49,36 @@ const dbConfig = {
 const pool = mysql.createPool(dbConfig);
 
 // 🚀 AUTOMATED DB STRUCTURE GENERATION
+// 🚀 AUTOMATED DB STRUCTURE GENERATION
 async function initializeDatabase() {
   try {
     console.log('Validating Aiven database structure...');
     
-  // Change ENUM to VARCHAR(50) so it never errors out on strings!
-  await pool.query(`DROP TABLE IF EXISTS user_notifications, users;`);
-await pool.query(`
-  CREATE TABLE IF NOT EXISTS users (
-    id INT AUTO_INCREMENT PRIMARY KEY,
-    username VARCHAR(100) UNIQUE NOT NULL,
-    password_hash VARCHAR(255) NOT NULL,
-    role VARCHAR(50) NOT NULL DEFAULT 'customer',
-    language_pref VARCHAR(5) DEFAULT 'en',
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-  );
-`);
+    // 1. 🛡️ Force drop all old tables by temporarily disabling foreign key checks
+    await pool.query('SET FOREIGN_KEY_CHECKS = 0;');
+    await pool.query('DROP TABLE IF EXISTS user_notifications;');
+    await pool.query('DROP TABLE IF EXISTS notifications;');
+    await pool.query('DROP TABLE IF EXISTS books;');
+    await pool.query('DROP TABLE IF EXISTS users;');
+    await pool.query('SET FOREIGN_KEY_CHECKS = 1;');
+    
+    console.log('Wiped stale tables cleanly. Building fresh schema...');
 
+    // 2. Rebuild Users Table safely
     await pool.query(`
-      CREATE TABLE IF NOT EXISTS books (
+      CREATE TABLE users (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        username VARCHAR(100) UNIQUE NOT NULL,
+        password_hash VARCHAR(255) NOT NULL,
+        role VARCHAR(50) NOT NULL DEFAULT 'customer',
+        language_pref VARCHAR(5) DEFAULT 'en',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+
+    // 3. Rebuild Books Table
+    await pool.query(`
+      CREATE TABLE books (
         id INT AUTO_INCREMENT PRIMARY KEY,
         title VARCHAR(255) NOT NULL,
         author VARCHAR(255) NOT NULL,
@@ -77,8 +88,9 @@ await pool.query(`
       );
     `);
 
+    // 4. Rebuild Notifications Table
     await pool.query(`
-      CREATE TABLE IF NOT EXISTS notifications (
+      CREATE TABLE notifications (
         id INT AUTO_INCREMENT PRIMARY KEY,
         book_id INT,
         message_en TEXT,
@@ -89,8 +101,9 @@ await pool.query(`
       );
     `);
 
+    // 5. Rebuild User Notifications Mapping Table
     await pool.query(`
-      CREATE TABLE IF NOT EXISTS user_notifications (
+      CREATE TABLE user_notifications (
         id INT AUTO_INCREMENT PRIMARY KEY,
         user_id INT,
         notification_id INT,
